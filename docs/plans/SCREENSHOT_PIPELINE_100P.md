@@ -826,3 +826,25 @@ under Phase 6's status and stays owned by item 6's auditor.
 7. **`hs.reload()` toward a running `hs.task` child** — untested (reload was forbidden during C1);
    matters only if the helper is ever revived, but an orphaned child would accumulate silently.
    Close by reading Hammerspoon's `libtask.m` teardown, or one operator-run reload probe.
+
+## Corrections (2026-12-10, exhaust-improvements pass; earlier text above is kept as history)
+
+Each was checked against the code on `main` at `8f795b7`. They correct the plan; they change no code.
+
+1. **No sound, two timers.** Phase 2 step 6 (line 291), lines 342-351, defect (b) at line 429, the
+   bench note at line 456, and the "one timer at 5 ms" wording at line 611 and in the decision log
+   (line 724) describe a design that has since changed:
+   - **Pop removed (2026-10-09).** `hs.sound` is a synchronous coreaudiod call, and Pop caused a
+     264 s main-thread freeze. `thumbnail.lua:195-200` plays nothing, and `dock.lua:12-14` bans
+     `hs.sound` with the other synchronous calls. Do not bring the sound back.
+   - **Timer split (2026-10-17, `83fc7c5`).** A 10 ms base timer plus a 5 ms settle timer that
+     runs only while a shot is pending (`hsc/screenshot/init.lua:376-390`), taking idle wakeups
+     from 200/s to 100/s.
+2. **W1 receipts cite pre-rebase commits.** `8cb973b`, `cbe893e`, `b68bf27`, `f17a8af`, `e404ef5`,
+   `d3028cd` and `2b87cc2` (lines 172, 309, 361, 388, 545-547) are not on `main`; matched by
+   subject, their landed equivalents are `c0bf14c`, `d620ef3`, `081ed0d`, `66a21d1`, `86a0d9f`,
+   `52cae18` and `ed5a471`. Line 123 credits the `hs -c` timeout fix to `46c227d`, a docs commit;
+   the fixes are `1aa6720` (supervise and install) and `826a324` (bench).
+3. **The single-instance guard never exits.** The Risks row (line 797) says it "logs and exits the
+   non-launchd instance". It only logs `phase=warn ipc` and reports `_ipc=false` in `hsc()`, as
+   Phase 1 step 4 and `init.lua` say: an exit under `KeepAlive` would respawn into the same state.
