@@ -23,7 +23,7 @@ local LEVELS = { [0] = "OK", [1] = "WATCH", [2] = "DIAG", [3] = "ESC" }
 
 local bar, timer, wake = nil, nil, nil
 local seenFresh, paged, lastWake, last = false, false, 0, {}
-local paging = false
+local paging, lastTick = false, 0
 
 local function readJSON(path)
   local fh = io.open(path)
@@ -101,6 +101,10 @@ end
 
 local function tick()
   local now = os.time()
+  -- A gap of two ticks or more means the Mac slept: treat it as a wake even when no wake
+  -- notification arrived (a dark wake posts none) or it arrives after this tick.
+  if lastTick > 0 and now - lastTick >= 2 * TICK_S then lastWake = now end
+  lastTick = now
   local a = hs.fs.attributes(LW .. "/hb")
   local age = a and (now - (a.modification or 0)) or nil
   local s = readJSON(LW .. "/state.json") or {}
