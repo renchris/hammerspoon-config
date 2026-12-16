@@ -22,10 +22,27 @@ against a complete Astra record, which this is not.
 | Date | Commit | Item |
 |---|---|---|
 | 2026-12-10 | this pass | plan corrections: no sound and two timers; W1 on-`main` hashes; the guard only logs |
+| 2026-12-16 | `fd87594` | Queue 4, the two bench items of the privately held set: the clipboard snapshot lives in a private `mkdtemp` directory and the default records file is a new `mkstemp` file (the wrapper uses `mktemp`), with `tests/test_bench_tempfiles.py` |
 
 ## Queued
 
-`docs/plans/EXHAUST_IMPROVEMENTS_2026-12-10.md` § Queue, items 1-4.
+Parked on branch `exh1210-hsc-lua` (pushed to origin, not on `main`): queue items 1-3 are written but
+cannot be checked here (no Lua toolchain, and no lens may run `hs` or reload), so they wait on an
+operator-run check per this repo's landing rule. None touches a key binding, hotkey, event tap or
+window behaviour.
+
+- Item 1 (`a138fbc`): the page body is built pair by pair with string-only `encodeForQuery`;
+  `paged` is set only once Pushover accepts the page, a failed send retries next tick, and failures
+  log under their own key.
+- Item 2 (`34afe5b`): a gap of two ticks counts as a wake, so a dark wake cannot page falsely.
+- Item 3 (`3807d92`): a verified copy leaves `pending` at once and the post-copy steps run under
+  `pcall`, so an error can neither re-copy the shot every tick nor skip the stranded check.
+
+## By design (2026-12-16)
+
+| Date | Where | Verdict | Why |
+|---|---|---|---|
+| 2026-12-16 | `hsc/screenshot/init.lua:170` clipboard copy of any new PNG in `~/Screenshots` | by design | the folder is a plain local directory owned by the operator at 0755 with no sync-client attribute, so only the operator's own processes can write a PNG there |
 
 ## Rejected, by design or duplicate
 
