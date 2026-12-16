@@ -216,34 +216,44 @@ local function finish(rec)
   -- Recorded HERE — on a verified copy — and nowhere earlier.
   state.copied[rec.ino] = { path = rec.path, file = rec.file, t = clock.mono() }
   state.counts.copied = state.counts.copied + 1
-  log.emit("copied", { id = rec.id, dt = clock.mono() - rec.createdNs, bytes = #data,
-                       cc = info.cc, seq = rec.seq, retried = info.retried,
-                       read_ns = tWrite - tRead, write_ns = tDone - tWrite,
-                       pb_write_ns = info.w_ns, pb_verify_ns = info.v_ns, file = rec.file })
-  clipboard.watchForClobber(info.cc, rec.id, rec.file, cfg.clobberAfterS)
-  pcall(function() require("hsc.smartpaste").warnIfBlind(rec.id) end)   -- secure input blinds ⌘V
+  -- Out of `pending` at once: if anything below raises, settleTick must not find the shot
+  -- still pending and copy it again on every tick. The record's fields stay usable.
+  release(rec, nil)
+  -- Everything after the verified copy is best effort: if any of it raises, the shot is still
+  -- copied and the stranded check below must still be armed.
+  local okPost, errPost = pcall(function()
+    log.emit("copied", { id = rec.id, dt = clock.mono() - rec.createdNs, bytes = #data,
+                         cc = info.cc, seq = rec.seq, retried = info.retried,
+                         read_ns = tWrite - tRead, write_ns = tDone - tWrite,
+                         pb_write_ns = info.w_ns, pb_verify_ns = info.v_ns, file = rec.file })
+    clipboard.watchForClobber(info.cc, rec.id, rec.file, cfg.clobberAfterS)
+    pcall(function() require("hsc.smartpaste").warnIfBlind(rec.id) end)   -- secure input blinds ⌘V
 
-  -- Only now does anything decode the image — and it decodes the bytes we just PROVED are on the
-  -- pasteboard, not a path.  A capture is renamed twice while we hold it, so at this instant the
-  -- name we caught it under may already be gone; reading the board back removes that dependency
-  -- entirely and costs one transfer we were going to pay to hs.image anyway.  The CLICK target is
-  -- still a path, but it is resolved by inode at click time, seconds later, when the final name
-  -- certainly exists.
-  local path = resolvePath(rec.ino, rec.path) or rec.path
-  local img = hs.pasteboard.readImage()
-  if not img then img = hs.image.imageFromPath(path) end
-  local shown = false
-  if img then
-    shown = thumbnail.show({ ino = rec.ino, id = rec.id, path = path, file = rec.file,
-                             createdNs = rec.createdNs }, img)
-    if cfg.tiff then clipboard.writeTiffLater(data, img) end
-  end
-  if not shown then
-    log.warn("thumb", { id = rec.id, msg = "no thumbnail (image could not be decoded)", file = rec.file })
+    -- Only now does anything decode the image — and it decodes the bytes we just PROVED are on the
+    -- pasteboard, not a path.  A capture is renamed twice while we hold it, so at this instant the
+    -- name we caught it under may already be gone; reading the board back removes that dependency
+    -- entirely and costs one transfer we were going to pay to hs.image anyway.  The CLICK target is
+    -- still a path, but it is resolved by inode at click time, seconds later, when the final name
+    -- certainly exists.
+    local path = resolvePath(rec.ino, rec.path) or rec.path
+    local img = hs.pasteboard.readImage()
+    if not img then img = hs.image.imageFromPath(path) end
+    local shown = false
+    if img then
+      shown = thumbnail.show({ ino = rec.ino, id = rec.id, path = path, file = rec.file,
+                               createdNs = rec.createdNs }, img)
+      if cfg.tiff then clipboard.writeTiffLater(data, img) end
+    end
+    if not shown then
+      log.warn("thumb", { id = rec.id, msg = "no thumbnail (image could not be decoded)", file = rec.file })
+    end
+
+  end)
+  if not okPost then
+    log.warn("screenshot", { id = rec.id, msg = "after copy: " .. tostring(errPost), file = rec.file })
   end
 
   armStrandedCheck(rec.ino, rec.id)
-  release(rec, nil)
 end
 
 local function settleTick()
