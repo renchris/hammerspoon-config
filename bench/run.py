@@ -29,7 +29,7 @@ under this load, so a disagreement > 100 ms fails the iteration and its timestam
 subtracted to produce a latency.
 """
 
-import argparse, glob, json, os, re, shutil, signal, subprocess, sys, time, uuid
+import argparse, glob, json, os, re, shutil, signal, subprocess, sys, tempfile, time, uuid
 
 HOME = os.path.expanduser("~")
 DEFAULT_DIR = os.path.join(HOME, "Screenshots")
@@ -42,6 +42,22 @@ DEFAULT_LOG = os.path.join(HOME, "Library/Logs/Hammerspoon/screenshot.log")
 # one iteration in FULL_EVERY is a full-display capture.
 FULL_EVERY = 20
 BASE_RECT = (240, 120, 1258, 963)      # points; ≈ the p85 image at 2× backing scale
+
+
+def private_workdir():
+    """A new 0700 directory under $TMPDIR for this run's own files (the clipboard snapshot).
+
+    A fixed /tmp name keyed by pid could be read, or pre-created as a symlink, by another local
+    account; mkdtemp picks an unpredictable name and creates it private.
+    """
+    return tempfile.mkdtemp(prefix="screenshot-bench-")
+
+
+def default_out(run_id):
+    """A new 0600 records file under $TMPDIR, created exclusively, for when --out is not given."""
+    fd, path = tempfile.mkstemp(prefix=f"screenshot-bench-{run_id}-", suffix=".json")
+    os.close(fd)
+    return path
 
 
 def log(msg):
@@ -263,7 +279,8 @@ def main():
         probe.close()
         return 3
 
-    snap_path = f"/tmp/screenshot-bench-clipboard-{os.getpid()}.plist"
+    workdir = private_workdir()
+    snap_path = os.path.join(workdir, "clipboard.plist")
     snap = probe.cmd(f"snapshot {snap_path}")
     if not snap.get("ok"):
         log(f"ABORT: {snap.get('error', 'cannot snapshot the clipboard')}")
@@ -401,11 +418,10 @@ def main():
         res = probe.cmd(f"restore {snap_path}")
         log(f"clipboard restored: ok={res.get('ok')} types={res.get('types')}")
         probe.close()
-        try:
-            os.remove(snap_path)
-            shutil.rmtree(tmpdir, ignore_errors=True)
-        except OSError:
-            pass
+        # Removing the work directory removes the snapshot inside it; a missing snapshot can no
+        # longer stop the shots directory from being cleaned up.
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        shutil.rmtree(workdir, ignore_errors=True)
 
     payload = {
         "run_id": run_id, "requested": args.n, "completed": len(records),
@@ -415,7 +431,7 @@ def main():
         "hammerspoon_instances": hs_n,
         "records": records,
     }
-    out = args.out or f"/tmp/screenshot-bench-{run_id}.json"
+    out = args.out or default_out(run_id)
     with open(out, "w") as f:
         json.dump(payload, f, indent=1)
     log(f"records → {out}")

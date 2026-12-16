@@ -150,7 +150,8 @@ LISTINGS_BEFORE=$(counter "(s.watcher and s.watcher.listings) or 0")
 SHOTS_BEFORE=$(counter "s.counts.created or 0")
 
 # ---------------------------------------------------------------------------- run
-RECORDS="/tmp/screenshot-bench-records-$$.json"
+# mktemp: a new 0600 file with an unpredictable name, not a /tmp name another account could pre-create.
+RECORDS="$(mktemp -t screenshot-bench-records)"
 set +e
 python3 "$REPO/bench/run.py" "$N" --probe "$PROBE_BIN" --log "$LOG" --out "$RECORDS" "${EXTRA[@]+"${EXTRA[@]}"}"
 RC=$?
