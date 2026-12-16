@@ -23,6 +23,7 @@ local LEVELS = { [0] = "OK", [1] = "WATCH", [2] = "DIAG", [3] = "ESC" }
 
 local bar, timer, wake = nil, nil, nil
 local seenFresh, paged, lastWake, last = false, false, 0, {}
+local paging = false
 
 local function readJSON(path)
   local fh = io.open(path)
@@ -47,17 +48,41 @@ local function creds()
   return nil
 end
 
-local function page(title, message)
+-- Form-encodes one value. hs.http.encodeForQuery is documented as string-only (1.1.1), so the
+-- body is built pair by pair rather than by handing it a table.
+local function formValue(v)
+  return hs.http.encodeForQuery(tostring(v))
+end
+
+-- page(title, message, done): done("sent") once Pushover accepted the page, done("failed") on
+-- any failure, so the caller can try again on a later tick, and done("nocreds") when there is no
+-- credential file: no later tick can do better, and retrying would only repeat the warning.
+local function page(title, message, done)
   local c = creds()
   if not c then
-    log.warn("lockwatch", { msg = "dead-man page NOT sent: no 0600 " .. CREDS .. " (DESIGN.md H5)" })
+    log.warn("lockwatch-page", { msg = "dead-man page NOT sent: no 0600 " .. CREDS .. " (DESIGN.md H5)" })
+    done("nocreds")
     return
   end
-  local body = hs.http.encodeForQuery({ token = c.PUSHOVER_TOKEN, user = c.PUSHOVER_USER,
-                                        title = title, message = message, priority = "1" })
+  local ok, body = pcall(function()
+    local parts = {}
+    for _, kv in ipairs({ { "token", c.PUSHOVER_TOKEN }, { "user", c.PUSHOVER_USER },
+                          { "title", title }, { "message", message }, { "priority", "1" } }) do
+      parts[#parts + 1] = kv[1] .. "=" .. formValue(kv[2])
+    end
+    return table.concat(parts, "&")
+  end)
+  if not ok then
+    log.warn("lockwatch-page", { msg = "dead-man page NOT sent: encoding failed: " .. tostring(body) })
+    done("failed")
+    return
+  end
   hs.http.asyncPost("https://api.pushover.net/1/messages.json", body,
     { ["Content-Type"] = "application/x-www-form-urlencoded" }, function(status, _, _)
-      if status ~= 200 then log.warn("lockwatch", { msg = "dead-man page POST returned " .. tostring(status) }) end
+      if status ~= 200 then
+        log.warn("lockwatch-page", { msg = "dead-man page POST returned " .. tostring(status) })
+      end
+      done(status == 200 and "sent" or "failed")
     end)
 end
 
@@ -94,12 +119,21 @@ local function tick()
       " ms  stuck " .. tostring(c.stuck_s or 0) .. " s",
   })
 
-  if age and age > DEAD_S and seenFresh and not paged and now - lastWake > WAKE_GRACE_S then
-    paged = true
+  if age and age > DEAD_S and seenFresh and not paged and not paging and now - lastWake > WAKE_GRACE_S then
+    -- `paged` is set only once the page is accepted, so a failed send is retried next tick;
+    -- `paging` keeps a slow POST from being sent twice.
+    paging = true
     page("lockwatch DEAD", string.format("lockprobe hb is %d s old (state level %s, verdict %s). " ..
       "Break-glass: ctrl-alt-cmd-shift-B. Never the power button: Apple menu > Restart.",
-      age, tostring(s.level or "?"), tostring(s.verdict or "-")))
-    log.warn("lockwatch", { msg = "dead-man page sent, hb age " .. age .. " s" })
+      age, tostring(s.level or "?"), tostring(s.verdict or "-")), function(result)
+        paging = false
+        if result == "sent" then
+          paged = true
+          log.warn("lockwatch", { msg = "dead-man page sent, hb age " .. age .. " s" })
+        elseif result == "nocreds" then
+          paged = true
+        end
+      end)
   end
   last = { age = age, level = s.level, title = title }
 end
